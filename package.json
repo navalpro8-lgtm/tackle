@@ -24,6 +24,7 @@
     "@eslint/js": "^10.0.1",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.6",
+    "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
     "eslint": "^10.15.0",
     "eslint-config-prettier": "^10.1.8",
@@ -42,5 +43,8 @@
   "allowScripts": {
     "esbuild": true,
     "better-sqlite3": false
+  },
+  "optionalDependencies": {
+    "pg": "^8.23.1"
   }
 }

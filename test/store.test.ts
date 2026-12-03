@@ -1,7 +1,11 @@
 import type { Installation, InstallationQuery } from '@slack/bolt';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { TokenCipher } from '../src/crypto.js';
-import { openDatabase, type DB } from '../src/db.js';
+import { openDatabase } from '../src/db.js';
+import {
+  openPostgresPool,
+  PostgresInstallationStore,
+} from '../src/store/postgresInstallationStore.js';
 import {
   InstallationNotFoundError,
   SqliteInstallationStore,
@@ -48,13 +52,62 @@ const org = (enterpriseId: string): InstallationQuery<true> => ({
   isEnterpriseInstall: true,
 });
 
-describe('SqliteInstallationStore', () => {
-  let db: DB;
-  let store: SqliteInstallationStore;
+type Store = SqliteInstallationStore | PostgresInstallationStore;
 
-  beforeEach(() => {
-    db = openDatabase(':memory:');
-    store = new SqliteInstallationStore(db, new TokenCipher(testKey()));
+/** What each backend must provide so the same tests can run against it. */
+interface Harness {
+  makeStore: (cipher: TokenCipher) => Store;
+  /** Every raw row, exactly as stored. */
+  rows: () => Promise<{ payload_enc: string }[]>;
+  close: () => Promise<void>;
+}
+
+function sqliteHarness(): Promise<Harness> {
+  const db = openDatabase(':memory:');
+  return Promise.resolve({
+    makeStore: (cipher) => new SqliteInstallationStore(db, cipher),
+    rows: () =>
+      Promise.resolve(db.prepare('SELECT * FROM installations').all() as { payload_enc: string }[]),
+    close: () => {
+      db.close();
+      return Promise.resolve();
+    },
+  });
+}
+
+async function postgresHarness(url: string): Promise<Harness> {
+  const pool = await openPostgresPool(url);
+  await pool.query('TRUNCATE installations');
+  return {
+    makeStore: (cipher) => new PostgresInstallationStore(pool, cipher),
+    rows: async () =>
+      (await pool.query<{ payload_enc: string }>('SELECT * FROM installations')).rows,
+    close: () => pool.end(),
+  };
+}
+
+// The Postgres suite only runs when TEST_DATABASE_URL points at a throwaway database,
+// so `npm test` still passes for contributors without Postgres. Its `installations`
+// table is emptied before every test.
+const POSTGRES_URL = process.env.TEST_DATABASE_URL;
+const backends: { name: string; setup: () => Promise<Harness> }[] = [
+  { name: 'SqliteInstallationStore', setup: sqliteHarness },
+  ...(POSTGRES_URL
+    ? [{ name: 'PostgresInstallationStore', setup: () => postgresHarness(POSTGRES_URL) }]
+    : []),
+];
+
+describe.each(backends)('$name', ({ setup }) => {
+  let harness: Harness;
+  let store: Store;
+
+  beforeEach(async () => {
+    harness = await setup();
+    store = harness.makeStore(new TokenCipher(testKey()));
+  });
+
+  afterEach(async () => {
+    await harness.close();
   });
 
   it('saves and fetches a workspace installation', async () => {
@@ -91,8 +144,7 @@ describe('SqliteInstallationStore', () => {
     updated.bot = { ...updated.bot!, token: 'xoxb-fake-rotated-token' };
     await store.storeInstallation(updated);
 
-    const { n } = db.prepare('SELECT COUNT(*) AS n FROM installations').get() as { n: number };
-    expect(n).toBe(1);
+    expect(await harness.rows()).toHaveLength(1);
     expect((await store.fetchInstallation(team('T1'))).bot?.token).toBe('xoxb-fake-rotated-token');
   });
 
@@ -118,7 +170,7 @@ describe('SqliteInstallationStore', () => {
 
   it('never writes tokens to the database in plain text', async () => {
     await store.storeInstallation(workspaceInstall('T1'));
-    const rows = db.prepare('SELECT * FROM installations').all() as { payload_enc: string }[];
+    const rows = await harness.rows();
     const raw = JSON.stringify(rows);
     expect(raw).not.toContain(BOT_TOKEN);
     expect(raw).not.toContain(USER_TOKEN);
@@ -128,7 +180,7 @@ describe('SqliteInstallationStore', () => {
 
   it('round-trips through encryption and fails with a different key', async () => {
     await store.storeInstallation(workspaceInstall('T1'));
-    const wrongKeyStore = new SqliteInstallationStore(db, new TokenCipher(testKey()));
+    const wrongKeyStore = harness.makeStore(new TokenCipher(testKey()));
     await expect(wrongKeyStore.fetchInstallation(team('T1'))).rejects.toThrow(/wrong key or data/);
     await expect(store.fetchInstallation(team('T1'))).resolves.toMatchObject({
       bot: { token: BOT_TOKEN },

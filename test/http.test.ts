@@ -1,10 +1,12 @@
 import { createHmac } from 'node:crypto';
+import express from 'express';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp, type TackleApp } from '../src/app.js';
 import { pingMessage } from '../src/commands/ping.js';
 import { loadConfig } from '../src/config.js';
-import { openDatabase, type DB } from '../src/db.js';
+import { registerHealthRoute } from '../src/health.js';
+import { openSqliteStorage, type Storage } from '../src/storage.js';
 import { validEnv } from './helpers.js';
 
 const SIGNING_SECRET = 'test-signing-secret';
@@ -16,19 +18,23 @@ function sign(body: string, timestamp = Math.floor(Date.now() / 1000)) {
 }
 
 describe('HTTP endpoints', () => {
-  let db: DB;
+  let storage: Storage;
   let tackle: TackleApp;
 
   beforeEach(() => {
-    db = openDatabase(':memory:');
     const config = loadConfig(
-      validEnv({ SLACK_SIGNING_SECRET: SIGNING_SECRET, LOG_LEVEL: 'error' }),
+      validEnv({
+        SLACK_SIGNING_SECRET: SIGNING_SECRET,
+        LOG_LEVEL: 'error',
+        DATABASE_PATH: ':memory:',
+      }),
     );
-    tackle = createApp(config, db);
+    storage = openSqliteStorage(config);
+    tackle = createApp(config, storage);
   });
 
-  afterEach(() => {
-    if (db.open) db.close();
+  afterEach(async () => {
+    await storage.close();
   });
 
   describe('GET /health', () => {
@@ -42,10 +48,20 @@ describe('HTTP endpoints', () => {
     });
 
     it('returns 503 when the database is unavailable', async () => {
-      db.close();
+      await storage.close();
       const res = await request(tackle.receiver.app).get('/health');
       expect(res.status).toBe(503);
       expect(res.body).toMatchObject({ status: 'error', checks: { database: 'error' } });
+    });
+
+    it('returns 503 when an async database check fails or throws', async () => {
+      for (const check of [() => Promise.resolve(false), () => Promise.reject(new Error('down'))]) {
+        const app = express();
+        registerHealthRoute(app, { database: check });
+        const res = await request(app).get('/health');
+        expect(res.status).toBe(503);
+        expect(res.body).toMatchObject({ status: 'error', checks: { database: 'error' } });
+      }
     });
   });
 

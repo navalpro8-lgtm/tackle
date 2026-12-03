@@ -1,7 +1,7 @@
 /* eslint-disable no-console -- startup errors must reach stderr before a logger exists */
 import { createApp, INSTALL_PATH } from './app.js';
 import { ConfigError, loadConfig } from './config.js';
-import { openDatabase } from './db.js';
+import { openStorage } from './storage.js';
 
 async function main(): Promise<void> {
   let config;
@@ -15,11 +15,12 @@ async function main(): Promise<void> {
     throw err;
   }
 
-  const db = openDatabase(config.databasePath);
-  const { app } = createApp(config, db);
+  const storage = await openStorage(config);
+  const { app } = createApp(config, storage);
 
   await app.start(config.port);
   app.logger.info(`Tackle listening on port ${config.port}`);
+  app.logger.info(`Installation store: ${config.databaseUrl ? 'Postgres' : 'SQLite'}`);
   app.logger.info(
     `Install URL: http://localhost:${config.port}${INSTALL_PATH} (use your tunnel URL)`,
   );
@@ -27,7 +28,7 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string) => {
     app.logger.info(`${signal} received, shutting down`);
     await app.stop();
-    db.close();
+    await storage.close();
     process.exit(0);
   };
   process.once('SIGINT', () => void shutdown('SIGINT'));

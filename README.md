@@ -6,7 +6,7 @@
 A TypeScript starter kit for Slack apps that any number of workspaces can install.
 
 - OAuth install flow for many workspaces, including Enterprise Grid
-- Tokens stored in SQLite, **encrypted at rest** (AES-256-GCM)
+- Tokens stored in SQLite (or optionally Postgres), **encrypted at rest** (AES-256-GCM)
 - Slack request signatures verified on every request
 - A working `/tackle-ping` slash command and a `/health` endpoint
 - Settings checked at startup, with clear errors
@@ -84,27 +84,45 @@ Every setting is listed in [`.env.example`](.env.example) and checked in
 [`src/config.ts`](src/config.ts). The app won't start if any are missing or invalid, and it
 lists every problem at once without printing secret values.
 
-| Variable               | Default              |                                              |
-| ---------------------- | -------------------- | -------------------------------------------- |
-| `SLACK_CLIENT_ID`      | required             | Slack app → Basic Information                |
-| `SLACK_CLIENT_SECRET`  | required             | Slack app → Basic Information                |
-| `SLACK_SIGNING_SECRET` | required             | Slack app → Basic Information                |
-| `SLACK_STATE_SECRET`   | required             | 32+ random chars, signs the OAuth state      |
-| `TOKEN_ENCRYPTION_KEY` | required             | 32 bytes (base64 or hex). **Don't lose it.** |
-| `SLACK_SCOPES`         | `commands,team:read` | Bot scopes, comma-separated                  |
-| `PORT`                 | `3000`               |                                              |
-| `DATABASE_PATH`        | `./data/tackle.db`   |                                              |
-| `LOG_LEVEL`            | `info`               | `debug` / `info` / `warn` / `error`          |
+| Variable               | Default              |                                                 |
+| ---------------------- | -------------------- | ----------------------------------------------- |
+| `SLACK_CLIENT_ID`      | required             | Slack app → Basic Information                   |
+| `SLACK_CLIENT_SECRET`  | required             | Slack app → Basic Information                   |
+| `SLACK_SIGNING_SECRET` | required             | Slack app → Basic Information                   |
+| `SLACK_STATE_SECRET`   | required             | 32+ random chars, signs the OAuth state         |
+| `TOKEN_ENCRYPTION_KEY` | required             | 32 bytes (base64 or hex). **Don't lose it.**    |
+| `SLACK_SCOPES`         | `commands,team:read` | Bot scopes, comma-separated                     |
+| `PORT`                 | `3000`               |                                                 |
+| `DATABASE_PATH`        | `./data/tackle.db`   | SQLite file (used when `DATABASE_URL` is unset) |
+| `DATABASE_URL`         | unset                | Postgres connection string, see below           |
+| `LOG_LEVEL`            | `info`               | `debug` / `info` / `warn` / `error`             |
+
+## Using Postgres instead of SQLite
+
+SQLite is the default and needs no setup. If you outgrow it (several app instances, or a managed database), set `DATABASE_URL` and Tackle stores installations in Postgres instead. The key (`enterprise_id`, `team_id`) and the AES-256-GCM encryption are identical in both stores.
+
+```sh
+npm install pg    # optional dependency; skipped by SQLite-only installs
+```
+
+```sh
+DATABASE_URL=postgres://user:password@localhost:5432/tackle
+```
+
+- The `installations` table is created automatically on start (tracked in `schema_migrations`).
+- Add `?sslmode=require` for most hosted databases.
+- If `DATABASE_URL` is set but `pg` isn't installed, the app exits with a clear error.
+- Existing SQLite installations are **not** migrated. Workspaces reinstall the app, or you copy rows across yourself (the `payload_enc` column is portable as long as `TOKEN_ENCRYPTION_KEY` is unchanged).
 
 ## Extending it
 
-| To add…          | Do this                                                                                                     |
-| ---------------- | ----------------------------------------------------------------------------------------------------------- |
-| A slash command  | Copy `src/commands/ping.ts`, add it to the list in `src/commands/index.ts`, add it to `slack-manifest.yaml` |
-| An event handler | Add a file in `src/events/`, add it to `src/events/index.ts`, add the event to `slack-manifest.yaml`        |
-| A setting        | Add it to the schema in `src/config.ts` and to `.env.example`                                               |
-| A database table | Append a `CREATE TABLE` to `MIGRATIONS` in `src/db.ts`. Existing databases are upgraded on start            |
-| A bot scope      | Add it to `SLACK_SCOPES` and `slack-manifest.yaml`, then reinstall the app                                  |
+| To add…          | Do this                                                                                                                                                                      |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A slash command  | Copy `src/commands/ping.ts`, add it to the list in `src/commands/index.ts`, add it to `slack-manifest.yaml`                                                                  |
+| An event handler | Add a file in `src/events/`, add it to `src/events/index.ts`, add the event to `slack-manifest.yaml`                                                                         |
+| A setting        | Add it to the schema in `src/config.ts` and to `.env.example`                                                                                                                |
+| A database table | Append a `CREATE TABLE` to `MIGRATIONS` in `src/db.ts` (and in `src/store/postgresInstallationStore.ts` if it applies to Postgres). Existing databases are upgraded on start |
+| A bot scope      | Add it to `SLACK_SCOPES` and `slack-manifest.yaml`, then reinstall the app                                                                                                   |
 
 ## Project layout
 
@@ -115,7 +133,8 @@ src/
   config.ts         Environment settings and validation
   commands/         Slash commands (one file each + index.ts)
   events/           Slack event handlers (one file each + index.ts)
-  store/            Installation store (encrypted tokens in SQLite)
+  store/            Installation stores (encrypted tokens in SQLite or Postgres)
+  storage.ts        Picks SQLite or Postgres from DATABASE_URL
   crypto.ts         AES-256-GCM encryption
   db.ts             SQLite connection and migrations
   health.ts         GET /health
@@ -159,6 +178,7 @@ test/               Vitest tests, no Slack account or network needed
 | `@slack/bolt`    | Slack framework: HTTP receiver, OAuth, signature checks |
 | `better-sqlite3` | Fast, simple SQLite driver                              |
 | `zod`            | Settings validation with readable errors                |
+| `pg` (optional)  | Postgres driver, only loaded when `DATABASE_URL` is set |
 
 Dev only: TypeScript, tsx, Vitest, supertest, ESLint, Prettier. `.env` is loaded by Node
 itself (`--env-file`), so there's no `dotenv`.

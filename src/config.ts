@@ -48,6 +48,16 @@ const schema = z
       .max(65535, 'PORT must be between 1 and 65535')
       .default(3000),
     DATABASE_PATH: z.string().trim().min(1).default('./data/tackle.db'),
+    // Optional. When set, installations are stored in Postgres instead of SQLite.
+    DATABASE_URL: z
+      .string()
+      .trim()
+      .min(1)
+      .refine(
+        (v) => /^postgres(ql)?:\/\//i.test(v),
+        'DATABASE_URL must start with postgres:// or postgresql://',
+      )
+      .optional(),
     LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   })
   .transform((env) => ({
@@ -63,6 +73,7 @@ const schema = z
     encryptionKey: decodeEncryptionKey(env.TOKEN_ENCRYPTION_KEY) as Buffer,
     port: env.PORT,
     databasePath: env.DATABASE_PATH,
+    databaseUrl: env.DATABASE_URL,
     logLevel: env.LOG_LEVEL,
   }));
 

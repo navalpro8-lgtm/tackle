@@ -21,7 +21,18 @@ npm install
 npm test
 ```
 
-You don't need a Slack app to run the tests. To try the app in Slack, follow the
+You don't need a Slack app to run the tests. The Postgres store tests are skipped unless
+`TEST_DATABASE_URL` is set. To run them against a throwaway Docker database (the tests empty
+its `installations` table, so never point this at real data):
+
+```sh
+docker run --name tackle-pg -e POSTGRES_PASSWORD=postgres -p 5432:5432 -d postgres:16
+export TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres
+npm test
+docker rm -f tackle-pg   # when done
+```
+
+To try the app in Slack, follow the
 [Quick start](README.md#quick-start).
 
 ## Make a change

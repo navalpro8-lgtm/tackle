@@ -34,6 +34,25 @@ describe('loadConfig', () => {
     expect(config.slack.scopes).toEqual(['commands', 'chat:write']);
   });
 
+  it('leaves databaseUrl unset by default, so SQLite is used', () => {
+    expect(loadConfig(validEnv()).databaseUrl).toBeUndefined();
+    expect(loadConfig(validEnv({ DATABASE_URL: '' })).databaseUrl).toBeUndefined();
+  });
+
+  it.each(['postgres://u:p@localhost:5432/db', 'postgresql://localhost/db'])(
+    'accepts DATABASE_URL=%s',
+    (url) => {
+      expect(loadConfig(validEnv({ DATABASE_URL: url })).databaseUrl).toBe(url);
+    },
+  );
+
+  it('rejects a non-Postgres DATABASE_URL without echoing its value', () => {
+    const secret = 'mysql://user:hunter2@localhost/db';
+    const problems = problemsFor(validEnv({ DATABASE_URL: secret }));
+    expect(problems).toEqual(['DATABASE_URL must start with postgres:// or postgresql://']);
+    expect(problems.join()).not.toContain('hunter2');
+  });
+
   it('lists every missing required variable at once', () => {
     const problems = problemsFor({});
     expect(problems).toEqual(

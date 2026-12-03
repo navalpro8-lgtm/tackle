@@ -1,7 +1,8 @@
 import type { IRouter } from 'express';
 
 export interface HealthChecks {
-  database: () => boolean;
+  /** May be async (Postgres). A throw counts as "down". */
+  database: () => boolean | Promise<boolean>;
 }
 
 /**
@@ -11,15 +12,22 @@ export interface HealthChecks {
  */
 export function registerHealthRoute(router: IRouter, checks: HealthChecks): void {
   router.get('/health', (_req, res) => {
-    const database = checks.database() ? 'ok' : 'error';
-    const ok = database === 'ok';
-    res
-      .status(ok ? 200 : 503)
-      .set('Cache-Control', 'no-store')
-      .json({
-        status: ok ? 'ok' : 'error',
-        checks: { database },
-        uptimeSeconds: Math.round(process.uptime()),
-      });
+    void (async () => {
+      let up: boolean;
+      try {
+        up = await checks.database();
+      } catch {
+        up = false;
+      }
+      const database = up ? 'ok' : 'error';
+      res
+        .status(up ? 200 : 503)
+        .set('Cache-Control', 'no-store')
+        .json({
+          status: up ? 'ok' : 'error',
+          checks: { database },
+          uptimeSeconds: Math.round(process.uptime()),
+        });
+    })();
   });
 }

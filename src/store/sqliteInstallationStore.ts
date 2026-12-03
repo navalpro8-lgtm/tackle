@@ -1,47 +1,14 @@
 import type { Installation, InstallationQuery, InstallationStore } from '@slack/bolt';
 import type { TokenCipher } from '../crypto.js';
 import type { DB } from '../db.js';
-
-interface Key {
-  enterpriseId: string;
-  teamId: string;
-}
+import { InstallationNotFoundError, keyFromInstallation, keyFromQuery } from './keys.js';
 
 interface Row {
   payload_enc: string;
 }
 
-/** Thrown when no installation matches; Bolt turns this into an authorization failure. */
-export class InstallationNotFoundError extends Error {
-  constructor(key: Key) {
-    super(
-      `No installation found for enterprise=${key.enterpriseId || '-'} team=${key.teamId || '-'}`,
-    );
-    this.name = 'InstallationNotFoundError';
-  }
-}
-
-function keyFromInstallation(installation: Installation): Key {
-  if (installation.isEnterpriseInstall) {
-    if (!installation.enterprise?.id) {
-      throw new Error('Enterprise install is missing enterprise.id');
-    }
-    return { enterpriseId: installation.enterprise.id, teamId: '' };
-  }
-  if (!installation.team?.id) {
-    throw new Error('Workspace install is missing team.id');
-  }
-  return { enterpriseId: installation.enterprise?.id ?? '', teamId: installation.team.id };
-}
-
-function keyFromQuery(query: InstallationQuery<boolean>): Key {
-  if (query.isEnterpriseInstall) {
-    if (!query.enterpriseId) throw new Error('Enterprise query is missing enterpriseId');
-    return { enterpriseId: query.enterpriseId, teamId: '' };
-  }
-  if (!query.teamId) throw new Error('Workspace query is missing teamId');
-  return { enterpriseId: query.enterpriseId ?? '', teamId: query.teamId };
-}
+// Re-exported so existing imports keep working.
+export { InstallationNotFoundError };
 
 /**
  * Bolt InstallationStore backed by SQLite.
